@@ -1,0 +1,610 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#ea580c">
+  <title>Dibiz Recruitment & Spreadsheet Automation Engine</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <!-- Google Fonts: Outfit & Plus Jakarta Sans -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app-container">
+    <!-- TOP HEADER BAR -->
+    <header class="app-header">
+      <div class="header-logo">
+        <div class="logo-icon">
+          <svg viewBox="0 0 80 80" xmlns="http://www.w3.org/2000/svg" aria-label="Dibiz Studio logo">
+            <rect x="6" y="6" width="68" height="68" rx="20" fill="#121317" />
+            <path d="M26 42c0-10.5 8.5-19 19-19h10c10.5 0 19 8.5 19 19s-8.5 19-19 19H45" stroke="#ea580c" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+            <path d="M32 20v40" stroke="#ea580c" stroke-width="8" stroke-linecap="round" />
+            <path d="M26 42c0-7.5 6-14 14-14h8" stroke="#ea580c" stroke-width="8" stroke-linecap="round" fill="none" />
+          </svg>
+        </div>
+        <div class="logo-text">
+          <h1>DIBIZ</h1>
+          <span>RECRUITMENT AUTOMATION ENGINE</span>
+        </div>
+      </div>
+
+      <!-- WORKFLOW CONTROLS -->
+      <div class="engine-controls">
+        <button id="btn-play" class="control-btn play" title="Start Simulation">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+          Run
+        </button>
+        <button id="btn-pause" class="control-btn pause disabled" title="Pause Simulation">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>
+          Pause
+        </button>
+        <button id="btn-step" class="control-btn step" title="Step Node by Node">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
+          Step
+        </button>
+        <button id="btn-reset" class="control-btn reset" title="Reset Simulation">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/></svg>
+          Reset
+        </button>
+
+        <div class="control-divider"></div>
+
+        <div class="speed-slider-container">
+          <span class="slider-label">Speed:</span>
+          <input type="range" id="slider-speed" min="1" max="5" value="3" class="speed-slider">
+          <span id="speed-val" class="slider-val">1.0x</span>
+        </div>
+      </div>
+
+      <!-- STATUS BADGE -->
+      <div class="header-status">
+        <div class="status-indicator idle" id="engine-status-dot"></div>
+        <span class="status-text" id="engine-status-text">System Idle</span>
+      </div>
+    </header>
+
+    <!-- MAIN APP GRID LAYOUT -->
+    <main class="app-main">
+      <!-- LEFT PANEL: SETTINGS & SPAWNER -->
+      <section class="left-panel">
+        <div class="panel-card glass">
+          <div class="card-header">
+            <h3>⚙️ Target Spreadsheet Settings</h3>
+          </div>
+          <div class="card-body">
+            <div class="config-group">
+              <label for="config-preset">Select Spreadsheet Preset</label>
+              <select id="config-preset">
+                <option value="engineering" selected>💻 Engineering Candidate Registry</option>
+                <option value="marketing">📣 Marketing Lead Campaign</option>
+                <option value="design">🎨 UI/UX Design Portfolio Submissions</option>
+              </select>
+            </div>
+            <div class="config-group">
+              <label for="config-sheet-link">Google Spreadsheet Link</label>
+              <div style="display: flex; gap: 6px;">
+                <input type="text" id="config-sheet-link" value="https://docs.google.com/spreadsheets/d/1Ihv9Y4A1Q2AO0M_L6SQJx0LuOpq3BYoo-odh2CzmXKY/edit?gid=104914596#gid=104914596" placeholder="Paste link here..." style="flex-grow: 1;">
+                <a href="https://docs.google.com/spreadsheets/d/1Ihv9Y4A1Q2AO0M_L6SQJx0LuOpq3BYoo-odh2CzmXKY/edit?gid=104914596#gid=104914596" id="btn-open-sheet" target="_blank" class="control-btn" style="padding: 6px 10px; display: flex; align-items: center; justify-content: center; text-decoration: none; background: rgba(6, 182, 212, 0.15); border-color: rgba(6, 182, 212, 0.3); color: var(--accent-cyan);" title="Open Google Sheet in new tab">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="width: 14px; height: 14px;"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14L21 3"/></svg>
+                </a>
+              </div>
+            </div>
+            <div class="config-group">
+              <label for="config-sheet-selector">Spreadsheet Sheet</label>
+              <select id="config-sheet-selector">
+                <option value="">No sheets loaded</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel-card glass">
+          <div class="card-header">
+            <h3>⚙️ Screening Criteria Setup</h3>
+          </div>
+          <div class="card-body">
+            <div class="config-row-group" id="screening-configs">
+              <div class="config-group">
+                <label for="config-salary-min">Min Expected Salary (LPA)</label>
+                <div class="input-with-suffix">
+                  <input type="number" id="config-salary-min" value="4.0" step="0.5">
+                  <span>LPA</span>
+                </div>
+              </div>
+              <div class="config-group">
+                <label for="config-salary-max">Max Expected Salary (LPA)</label>
+                <div class="input-with-suffix">
+                  <input type="number" id="config-salary-max" value="5.0" step="0.5">
+                  <span>LPA</span>
+                </div>
+              </div>
+              <div class="config-group">
+                <label for="config-office">In-Office Position Required</label>
+                <select id="config-office">
+                  <option value="Y" selected>Yes (Mandatory)</option>
+                  <option value="N">No (Remote Friendly)</option>
+                </select>
+              </div>
+            </div>
+            <div class="config-group" style="margin-top: 12px;">
+              <label for="config-action">Shortlist Action Mode</label>
+              <select id="config-action">
+                <option value="interview_invitation" selected>✉️ Send Interview Invitation</option>
+                <option value="coding_assignment">📂 Send Coding Assignment</option>
+              </select>
+            </div>
+            <div class="config-group" id="assignment-link-group" style="margin-top: 10px; display: none;">
+              <label for="config-assignment-link">Assignment Link <span style="color: var(--accent-orange); font-size: 11px;">*Required</span></label>
+              <input type="url" id="config-assignment-link" placeholder="https://..." autocomplete="off">
+              <div id="assignment-link-error" style="color: #ef4444; font-size: 11.5px; margin-top: 4px; display: none;">⚠️ Assignment link is required.</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel-card glass spawner-card">
+          <div class="card-header">
+            <h3>👤 Add Row / Candidate</h3>
+          </div>
+          <div class="card-body">
+            <form id="spawner-form">
+              <div id="spawner-fields">
+                <!-- Fields populated dynamically via JS -->
+              </div>
+              <button type="submit" class="submit-btn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 5v14M5 12h14"/></svg>
+                Insert Row
+              </button>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <!-- CENTER PANEL: INTERACTIVE n8n NODE CANVAS -->
+      <section class="center-panel">
+        <div class="canvas-container" id="canvas-container">
+          <!-- SVG CONNECTIONS OVERLAY -->
+          <svg class="canvas-connections" id="canvas-connections"></svg>
+
+          <!-- FLOW NODES -->
+          <!-- 1. START PROCESS -->
+          <div class="node-card trigger" id="node-start" style="left: 20px; top: 150px;">
+            <div class="node-header">
+              <span class="node-type">TRIGGER</span>
+              <h4>Start Process</h4>
+            </div>
+            <div class="node-body">
+              <div class="node-icon">⚡</div>
+              <p>Manual / Cron Scheduler</p>
+            </div>
+            <div class="node-port port-out" id="port-start-out"></div>
+          </div>
+
+          <!-- 2. READ SPREADSHEET -->
+          <div class="node-card sheets" id="node-read" style="left: 190px; top: 150px;">
+            <div class="node-header">
+              <span class="node-type">GOOGLE SHEETS</span>
+              <h4>Read Spreadsheet</h4>
+            </div>
+            <div class="node-body">
+              <div class="node-icon">📊</div>
+              <p>Fetch rows from active link</p>
+            </div>
+            <div class="node-port port-in" id="port-read-in"></div>
+            <div class="node-port port-out" id="port-read-out"></div>
+          </div>
+
+          <!-- 3. SANITIZE AND NORMALIZE -->
+          <div class="node-card code" id="node-sanitize" style="left: 360px; top: 150px;">
+            <div class="node-header">
+              <span class="node-type">CODE (JS)</span>
+              <h4>Sanitize & Normalize</h4>
+            </div>
+            <div class="node-body">
+              <div class="node-icon">⚙️</div>
+              <p>Clean fields and format strings</p>
+            </div>
+            <div class="node-port port-in" id="port-sanitize-in"></div>
+            <div class="node-port port-out" id="port-sanitize-out"></div>
+          </div>
+
+          <!-- 4. ROUTE DECISION -->
+          <div class="node-card router" id="node-route" style="left: 530px; top: 150px;">
+            <div class="node-header">
+              <span class="node-type">SWITCH</span>
+              <h4>Route Decision</h4>
+            </div>
+            <div class="node-body">
+              <div class="node-icon">🔀</div>
+              <p>Evaluate gates & requirements</p>
+            </div>
+            <div class="node-port port-in" id="port-route-in"></div>
+            <div class="node-port port-out port-out-upper" id="port-route-interview-out" title="Interview Path"></div>
+            <div class="node-port port-out" id="port-route-assignment-out" style="top: 50%; right: -6px;" title="Assignment Path"></div>
+            <div class="node-port port-out port-out-lower" id="port-route-rejected-out" title="Rejection Path"></div>
+          </div>
+
+          <!-- 5A. SEND INTERVIEW EMAIL -->
+          <div class="node-card email" id="node-portfolio-req" style="left: 710px; top: 20px;">
+            <div class="node-header">
+              <span class="node-type">GMAIL</span>
+              <h4>Send Interview Invite</h4>
+            </div>
+            <div class="node-body">
+              <div class="node-icon">📧</div>
+              <p>Send shortlist interview mail</p>
+            </div>
+            <div class="node-port port-in" id="port-port-in"></div>
+            <div class="node-port port-out" id="port-port-out"></div>
+          </div>
+
+          <!-- 5B. SEND CODING ASSIGNMENT EMAIL -->
+          <div class="node-card code" id="node-assignment-email" style="left: 710px; top: 140px;">
+            <div class="node-header">
+              <span class="node-type">GMAIL</span>
+              <h4>Send Assignment</h4>
+            </div>
+            <div class="node-body">
+              <div class="node-icon">📂</div>
+              <p>Send technical task test</p>
+            </div>
+            <div class="node-port port-in" id="port-assign-in"></div>
+            <div class="node-port port-out" id="port-assign-out"></div>
+          </div>
+
+          <!-- 5C. SEND REJECTION EMAIL -->
+          <div class="node-card email-alt" id="node-reject-email" style="left: 710px; top: 260px;">
+            <div class="node-header">
+              <span class="node-type">GMAIL</span>
+              <h4>Send Rejection</h4>
+            </div>
+            <div class="node-body">
+              <div class="node-icon">✉️</div>
+              <p>Send polite decline notice</p>
+            </div>
+            <div class="node-port port-in" id="port-rej-in"></div>
+            <div class="node-port port-out" id="port-rej-out"></div>
+          </div>
+
+          <!-- 6. MERGE OUTCOMES -->
+          <div class="node-card merge" id="node-merge" style="left: 890px; top: 140px;">
+            <div class="node-header">
+              <span class="node-type">MERGE</span>
+              <h4>Merge Outcomes</h4>
+            </div>
+            <div class="node-body">
+              <div class="node-icon">🔗</div>
+              <p>Consolidate workflows</p>
+            </div>
+            <div class="node-port port-in port-in-upper" id="port-merge-upper-in"></div>
+            <div class="node-port port-in" id="port-merge-middle-in" style="top: 50%; left: -6px;"></div>
+            <div class="node-port port-in port-in-lower" id="port-merge-lower-in"></div>
+            <div class="node-port port-out" id="port-merge-out"></div>
+          </div>
+
+          <!-- 7. UPDATE SPREADSHEET -->
+          <div class="node-card sheets" id="node-update-status" style="left: 1060px; top: 140px;">
+            <div class="node-header">
+              <span class="node-type">GOOGLE SHEETS</span>
+              <h4>Update Spreadsheet</h4>
+            </div>
+            <div class="node-body">
+              <div class="node-icon">📊</div>
+              <p>Write status and parsed fields</p>
+            </div>
+            <div class="node-port port-in" id="port-update-in"></div>
+            <div class="node-port port-out" id="port-update-out"></div>
+          </div>
+
+          <!-- 8. GENERATE SUMMARY -->
+          <div class="node-card report" id="node-summary" style="left: 1230px; top: 140px;">
+            <div class="node-header">
+              <span class="node-type">CODE (REPORTS)</span>
+              <h4>Generate Summary</h4>
+            </div>
+            <div class="node-body">
+              <div class="node-icon">📈</div>
+              <p>Compile final metrics</p>
+            </div>
+            <div class="node-port port-in" id="port-summary-in"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- RIGHT PANEL: CURRENT CANDIDATE QUEUE -->
+      <section class="right-panel">
+        <div class="panel-card glass queue-card">
+          <div class="card-header">
+            <h3>📋 Row Processing Queue (<span id="queue-count">0</span>)</h3>
+          </div>
+          <div class="card-body scrollable">
+            <div class="queue-list" id="queue-list">
+              <!-- Queue items dynamically loaded -->
+            </div>
+          </div>
+        </div>
+
+        <div class="panel-card glass detail-card" id="detail-card">
+          <div class="card-header">
+            <h3>👁️ Row Data Inspector</h3>
+          </div>
+          <div class="card-body">
+            <div class="empty-state-text" id="inspect-empty">
+              Select a candidate from the queue to inspect their runtime logs.
+            </div>
+            <div class="inspect-details hide" id="inspect-container">
+              <div class="inspect-title-row">
+                <h4 id="inspect-name">Rahul Kumar</h4>
+                <span id="inspect-badge" class="badge">Processed</span>
+              </div>
+              
+              <div class="metrics-grid" id="inspect-metrics-grid">
+                <!-- Dynamically populated based on active preset -->
+              </div>
+
+              <div class="decision-reason-box">
+                <h5>Evaluation Decision Logs:</h5>
+                <p id="inspect-reason">Successfully cleaned fields and verified formats.</p>
+              </div>
+
+              <div class="history-timeline">
+                <h5>Execution Steps:</h5>
+                <ul class="timeline-list" id="inspect-steps">
+                  <!-- Timeline steps -->
+                </ul>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- BOTTOM PANEL: SHEETS, EMAILS, LOGS, & SUMMARIES -->
+    <footer class="app-tabs-container">
+      <div class="tabs-header glass">
+        <button class="tab-link active" data-tab="tab-sheet">📊 Simulated Google Sheet</button>
+        <button class="tab-link" data-tab="tab-gmail">✉️ Gmail Sent Outbox</button>
+        <button class="tab-link" data-tab="tab-console">🖥️ Workflow Execution Logs</button>
+        <button class="tab-link" data-tab="tab-report">📈 Process Summary Report</button>
+        <button class="tab-link" data-tab="tab-dashboard">👥 Admin Dashboard</button>
+      </div>
+
+      <div class="tabs-body glass">
+        <!-- 1. GOOGLE SHEET TAB -->
+        <div class="tab-content active" id="tab-sheet">
+          <div class="sheet-viewport-container">
+            <div class="sheet-loading-overlay" id="sheet-loading">
+              <div class="spinner"></div>
+              <div class="loading-text">Fetching live sheet data...</div>
+            </div>
+            <div class="sheet-viewport">
+              <table class="google-sheet-table">
+                <thead id="sheet-header">
+                  <!-- Dynamic headers loaded via JS -->
+                </thead>
+                <tbody id="sheet-body">
+                  <!-- Dynamically loaded rows -->
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2. GMAIL CLIENT TAB -->
+        <div class="tab-content" id="tab-gmail">
+          <div class="gmail-client">
+            <div class="gmail-sidebar">
+              <ul class="gmail-folder-list">
+                <li class="active">Inbox (0)</li>
+                <li class="sent-folder">Sent Mail (<span id="gmail-sent-count">0</span>)</li>
+                <li>Drafts</li>
+                <li>Spam</li>
+                <li>Trash</li>
+              </ul>
+            </div>
+            <div class="gmail-sent-list-container">
+              <ul class="gmail-email-list" id="gmail-inbox-list">
+                <!-- Dynamically populated emails list -->
+              </ul>
+            </div>
+            <div class="gmail-body" id="gmail-body-pane">
+              <div class="empty-gmail-preview" id="gmail-empty">
+                Select an email from Sent Mail to preview the dispatched HTML template.
+              </div>
+              <div class="gmail-email-view hide" id="gmail-view">
+                <div class="email-header">
+                  <div class="email-subject-line">
+                    <h3 id="email-view-subject">Application Shortlisted - Rahul Kumar</h3>
+                  </div>
+                  <div class="email-meta-line">
+                    <div>From: <strong>HR Team &lt;careers@dibiz.com&gt;</strong></div>
+                    <div>To: <strong id="email-view-to">rahul@example.com</strong></div>
+                  </div>
+                </div>
+                <div class="email-body-content" id="email-view-content">
+                  <!-- Email HTML content injected -->
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 3. WORKFLOW TERMINAL CONSOLE LOGS -->
+        <div class="tab-content" id="tab-console">
+          <div class="terminal-logs" id="terminal-logs">
+            <div class="terminal-line system">Candidate Screening System Initialized. Awaiting simulation trigger...</div>
+          </div>
+        </div>
+
+        <!-- 4. ANALYTICAL REPORT SUMMARY -->
+        <div class="tab-content" id="tab-report">
+          <div class="summary-analytics-panel">
+              <div class="analytics-card-grid">
+                <div class="stats-card">
+                  <span class="stats-val" id="stats-total">0</span>
+                  <span class="stats-label">Total Candidates</span>
+                </div>
+                <div class="stats-card shortlisted">
+                  <span class="stats-val" id="stats-shortlisted">0</span>
+                  <span class="stats-label">Shortlisted Candidates</span>
+                </div>
+                <div class="stats-card rejected">
+                  <span class="stats-val" id="stats-rejected">0</span>
+                  <span class="stats-label">Rejected Candidates</span>
+                </div>
+                <div class="stats-card conversion">
+                  <span class="stats-val" id="stats-conversion">0%</span>
+                  <span class="stats-label">Shortlist Rate</span>
+                </div>
+              </div>
+              <div class="export-actions">
+                <button class="control-btn export-btn" id="btn-export-csv" title="Export processed results as CSV">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
+                  Export CSV
+                </button>
+              </div>
+
+            <div class="analytics-details-row">
+              <div class="details-chart-box">
+                <h4>Pipeline Completion Rate</h4>
+                <div class="progress-bar-stack">
+                  <div class="progress-segment pass" id="bar-pass" style="width: 0%" title="Shortlisted"></div>
+                  <div class="progress-segment fail" id="bar-fail" style="width: 0%" title="Rejected"></div>
+                </div>
+                <div class="progress-legend">
+                  <span class="legend-item"><span class="color-dot pass"></span> Shortlisted</span>
+                  <span class="legend-item"><span class="color-dot fail"></span> Rejected</span>
+                </div>
+              </div>
+              <div class="details-text-box">
+                <h4>Engine Telemetry Readings</h4>
+                <p>Linked Google Sheet: <a href="https://docs.google.com/spreadsheets/d/1Ihv9Y4A1Q2AO0M_L6SQJx0LuOpq3BYoo-odh2CzmXKY/edit?gid=104914596#gid=104914596" target="_blank" id="telemetry-sheet-link" style="color: var(--accent-cyan); font-weight: bold; text-decoration: underline;">https://docs.google.com/spreadsheets/d/...</a></p>
+                <p>Preset Selected: <strong id="telemetry-preset">Engineering Candidate Registry</strong></p>
+                <p>Simulation Velocity: <strong id="telemetry-speed">1000ms / node</strong></p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 5. ADMIN RECRUITMENT DASHBOARD TAB -->
+        <div class="tab-content" id="tab-dashboard">
+          <div class="admin-dashboard-container">
+            <div class="dashboard-header-row">
+              <h3>👥 Admin Recruitment Dashboard</h3>
+              <div class="dashboard-filter-group">
+                <label for="db-status-filter">Filter by Status:</label>
+                <select id="db-status-filter" class="dashboard-filter-select">
+                  <option value="all" selected>All Candidates</option>
+                  <option value="Approved">Approved</option>
+                  <option value="Assignment Sent">Assignment Sent</option>
+                  <option value="Interview Scheduled">Interview Scheduled</option>
+                  <option value="Rejected">Rejected</option>
+                  <option value="Completed">Completed</option>
+                  <option value="Pending Review">Pending Review / New</option>
+                </select>
+              </div>
+            </div>
+            
+            <div class="dashboard-layout">
+              <!-- Left side: Candidate Table -->
+              <div class="dashboard-table-pane scrollable">
+                <table class="candidate-dashboard-table">
+                  <thead>
+                    <tr>
+                      <th>ID</th>
+                      <th>Name</th>
+                      <th>Position</th>
+                      <th>AI Score</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody id="dashboard-candidate-rows">
+                    <!-- Loaded dynamically -->
+                  </tbody>
+                </table>
+              </div>
+              
+              <!-- Right side: Candidate Detail Review & Form -->
+              <div class="dashboard-detail-pane card glass" id="dashboard-detail-pane">
+                <div class="empty-dashboard-detail" id="dashboard-detail-empty">
+                  Select a candidate from the table to review their profile and perform actions.
+                </div>
+                <div class="dashboard-detail-content hide" id="dashboard-detail-content">
+                  <div class="detail-header">
+                    <h4 id="db-detail-name">Candidate Name</h4>
+                    <span id="db-detail-status-badge" class="badge">Approved</span>
+                  </div>
+                  <div class="db-detail-grid">
+                    <div class="db-detail-item"><strong>Email:</strong> <span id="db-detail-email"></span></div>
+                    <div class="db-detail-item"><strong>Location:</strong> <span id="db-detail-location"></span></div>
+                    <div class="db-detail-item"><strong>Expected Salary:</strong> <span id="db-detail-salary"></span></div>
+                    <div class="db-detail-item"><strong>Office Willing:</strong> <span id="db-detail-office"></span></div>
+                    <div class="db-detail-item"><strong>AI Score:</strong> <span id="db-detail-score"></span>/10</div>
+                    <div class="db-detail-item"><strong>Reasoning:</strong> <span id="db-detail-reason"></span></div>
+                    <div class="db-detail-item"><strong>Assignment Link:</strong> <a href="#" target="_blank" id="db-detail-assign-link">-</a></div>
+                    <div class="db-detail-item"><strong>Sent Date:</strong> <span id="db-detail-assign-date">-</span></div>
+                    <div class="db-detail-item"><strong>Sent By:</strong> <span id="db-detail-assign-by">-</span></div>
+                  </div>
+                  
+                  <div class="action-buttons-group">
+                    <button id="btn-db-view" class="control-btn view-btn" title="View Candidate in Main Flow Visualizer">View Candidate</button>
+                    <button id="btn-db-approve" class="control-btn approve-btn" title="Approve candidate profile">Approve</button>
+                    <button id="btn-db-reject" class="control-btn reject-btn" title="Reject candidate and send rejection notice">Reject</button>
+                    <button id="btn-db-send-assign" class="control-btn send-assign-btn" title="Open Modal to send assignment manually">Send Assignment</button>
+                    <button id="btn-db-resend-assign" class="control-btn resend-assign-btn" title="Re-open Modal to resend updated assignment manually">Resend Assignment</button>
+                    <button id="btn-db-schedule-interview" class="control-btn schedule-btn" title="Schedule candidate interview">Schedule Interview</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Assignment Sending Modal -->
+  <div id="assignment-modal" class="modal-overlay hide">
+    <div class="modal-content glass">
+      <div class="modal-header">
+        <h3>✉️ Send Assignment Email</h3>
+        <button id="btn-close-modal" class="close-btn">&times;</button>
+      </div>
+      <form id="assignment-form">
+        <div class="form-group">
+          <label for="assign-candidate-name">Candidate</label>
+          <input type="text" id="assign-candidate-name" readonly>
+        </div>
+        <div class="form-group">
+          <label for="assign-template">Select Assignment Template</label>
+          <select id="assign-template">
+            <option value="engineering_junior" selected>💻 Engineering - Junior Developer Task</option>
+            <option value="engineering_lead">💻 Engineering - Frontend Lead Task</option>
+            <option value="marketing_lead">📣 Marketing - Campaign Strategy Task</option>
+            <option value="design_portfolio">🎨 Design - UI/UX Re-design Task</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="assign-link">Assignment Link <span style="color: var(--accent-orange);">*</span></label>
+          <input type="url" id="assign-link" placeholder="https://docs.google.com/... or github.com/..." required>
+        </div>
+        <div class="form-group">
+          <label for="assign-message">Custom Message (Optional)</label>
+          <textarea id="assign-message" rows="4" placeholder="Add a custom note to the candidate..."></textarea>
+        </div>
+        <div class="modal-footer">
+          <button type="button" id="btn-cancel-assign" class="control-btn cancel-btn">Cancel</button>
+          <button type="submit" class="submit-btn">Send Email & Mark Status</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast Notification Container -->
+  <div id="toast-container"></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
