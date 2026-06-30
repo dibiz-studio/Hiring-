@@ -1,106 +1,253 @@
-﻿# Hiring Automation
+<div align="center">
 
-Candidate screening workflow app with an Express backend and Google Sheets integration.
+# 🚀 Hiring Platform
 
-## Local Setup
+### AI-Powered Hiring & Recruitment Platform
 
-1. Install dependencies:
+Built by **Dibiz Studio**
+
+🌐 Live Demo: https://hiring-khaki.vercel.app
+
+</div>
+
+---
+
+## 📌 Overview
+
+Hiring Platform is a modern recruitment management system designed to simplify the hiring process for recruiters and candidates.
+
+The platform enables recruiters to manage applicants, send assignments, track candidate progress, and automate hiring workflows through an intuitive dashboard.
+
+---
+
+# ✨ Features
+
+## 👨‍💼 Admin Dashboard
+
+- Recruiter Login
+- Candidate Management
+- Shortlisting System
+- Assignment Management
+- Email Notifications
+- Candidate Status Tracking
+- Google Sheets Integration
+- Secure Authentication
+- Dashboard Analytics
+
+---
+
+## 👨‍🎓 Candidate Portal
+
+- Secure Login
+- Assignment Access
+- Submit Responses
+- Track Application Status
+- Responsive User Interface
+
+---
+
+## 🤖 Automation
+
+- Google Authentication
+- Google Sheets Integration
+- Assignment Workflow
+- Email Automation
+- Candidate Data Management
+
+---
+
+# 🛠 Tech Stack
+
+## Frontend
+
+- React.js
+- JavaScript
+- HTML5
+- CSS3
+- Vercel
+
+## Backend
+
+- Node.js
+- Express.js
+- Google APIs
+- REST APIs
+
+## Database / Storage
+
+- Google Sheets
+
+---
+
+# 📂 Project Structure
+
+```
+Hiring/
+│
+├── api/                    # API Routes
+├── dibiz-backend/          # Express Backend
+│
+├── app.js
+├── canvas.js
+├── .env.example
+├── README.md
+└── package.json
+```
+
+---
+
+# 🚀 Installation
+
+Clone the repository
+
+```bash
+git clone https://github.com/dibiz-studio/Hiring.git
+```
+
+Move into the project
+
+```bash
+cd Hiring
+```
+
+Install dependencies
 
 ```bash
 npm install
-cd dibiz-backend
-npm install
 ```
 
-2. Create a local environment file from the example:
+---
 
-```bash
-cp .env.example .env
-```
+# ⚙ Environment Variables
 
-On Windows PowerShell:
+Create a `.env` file.
 
-```powershell
-Copy-Item .env.example .env
-```
-
-3. Add your Google service account JSON to `.env` as a single environment variable:
+Example:
 
 ```env
-GOOGLE_SERVICE_ACCOUNT={"type":"service_account","project_id":"...","private_key_id":"...","private_key":"-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----\n","client_email":"...","client_id":"...","auth_uri":"https://accounts.google.com/o/oauth2/auth","token_uri":"https://oauth2.googleapis.com/token","auth_provider_x509_cert_url":"https://www.googleapis.com/oauth2/v1/certs","client_x509_cert_url":"...","universe_domain":"googleapis.com"}
+PORT=5000
+
+GOOGLE_CLIENT_EMAIL=
+
+GOOGLE_PRIVATE_KEY=
+
+GOOGLE_PROJECT_ID=
+
+GOOGLE_SHEET_ID=
 ```
 
-Do not commit `.env` or downloaded credential JSON files.
+Never commit your `.env` file.
 
-4. Start the backend:
+---
 
-```bash
-cd dibiz-backend
-npm start
-```
+# ▶ Running the Project
 
-5. In another terminal, start the frontend:
+Development
 
 ```bash
 npm run dev
 ```
 
-## Environment Variables
+or
 
-Required:
-
-```env
-GOOGLE_SERVICE_ACCOUNT={YOUR_SERVICE_ACCOUNT_JSON}
+```bash
+npm start
 ```
 
-Optional email variables:
+---
 
-```env
-EMAIL_MODE=mock
-SMTP_HOST=
-SMTP_PORT=587
-SMTP_SECURE=false
-SMTP_USER=
-SMTP_PASS=
-SMTP_FROM=
-ALLOWED_ORIGIN=*
+# 🌐 Deployment
+
+## Frontend
+
+Vercel
+
+## Backend
+
+- Render
+- Railway
+- Heroku
+
+---
+
+# 📸 Platform Modules
+
+- Authentication
+- Candidate Dashboard
+- Admin Dashboard
+- Assignment Management
+- Email Service
+- Google Sheets Sync
+
+---
+
+# 📁 Backend
+
+Backend source code is available inside
+
+```
+dibiz-backend/
 ```
 
-`GOOGLE_SERVICE_ACCOUNT` must contain the full JSON contents of the downloaded Google service account key. Keep the JSON on one line when pasting into `.env` or Vercel. The `private_key` field should contain escaped newline characters, `\n`.
+Features include
 
-## Google Service Account Setup
+- Google Authentication
+- Express Server
+- REST APIs
+- Environment Configuration
+- Deployment Support
 
-1. Open Google Cloud Console.
-2. Create or select a project.
-3. Enable the Google Sheets API for that project.
-4. Go to IAM & Admin > Service Accounts.
-5. Create a service account.
-6. Open the service account, go to Keys, then create a JSON key.
-7. Download the JSON key.
-8. Open the Google Sheet and share it with the service account `client_email`.
-9. Copy the full JSON contents into `GOOGLE_SERVICE_ACCOUNT`.
+---
 
-## Vercel Deployment
+# 📌 Roadmap
 
-1. In Vercel, open the project settings.
-2. Go to Environment Variables.
-3. Add this variable:
+- [x] Authentication
+- [x] Candidate Management
+- [x] Assignment Workflow
+- [x] Google Sheets Integration
+- [x] Email Integration
+- [ ] Resume Parsing
+- [ ] AI Candidate Ranking
+- [ ] Interview Scheduling
+- [ ] HR Analytics
+- [ ] Notifications
 
-```env
-GOOGLE_SERVICE_ACCOUNT={YOUR_SERVICE_ACCOUNT_JSON}
+---
+
+# 🤝 Contributing
+
+1. Fork the repository
+
+2. Create a branch
+
+```bash
+git checkout -b feature-name
 ```
 
-4. Paste the full service account JSON as the value.
-5. Select the Production, Preview, and Development environments as needed.
-6. Redeploy the project after saving the variable.
+3. Commit
 
-The backend reads Google credentials only from `process.env.GOOGLE_SERVICE_ACCOUNT`. It does not use local credential file paths.
+```bash
+git commit -m "Added new feature"
+```
 
-## Authentication Errors
+4. Push
 
-The API returns clear Google authentication errors:
+```bash
+git push origin feature-name
+```
 
-- `GOOGLE_SERVICE_ACCOUNT environment variable is missing.`
-- `GOOGLE_SERVICE_ACCOUNT contains invalid JSON.`
-- `Google authentication failed.`
-- `Google Sheets API request failed.`
+5. Create a Pull Request
+
+---
+
+# 👨‍💻 Developed By
+
+### Dibiz Studio
+
+Building AI-powered business solutions, automation systems, and modern web applications.
+
+---
+
+# 📄 License
+
+This project is licensed under the MIT License.
