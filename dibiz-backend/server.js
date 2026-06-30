@@ -1,9 +1,14 @@
 const express = require('express');
-const { google } = require('googleapis');
 const nodemailer = require('nodemailer');
-const fs = require('fs');
 const path = require('path');
-require('dotenv').config({ path: path.join(__dirname, '.env') });
+const dotenv = require('dotenv');
+const {
+    createGoogleSheetsClient,
+    createGoogleSheetsAuth
+} = require('./googleAuth');
+
+dotenv.config({ path: path.join(__dirname, '.env') });
+dotenv.config({ path: path.join(__dirname, '..', '.env') });
 const app = express();
 
 app.use(express.json());
@@ -31,10 +36,6 @@ app.use((req, res, next) => {
     }
     next();
 });
-
-const googleScopes = [
-    'https://www.googleapis.com/auth/spreadsheets'
-];
 
 function getEmailConfig() {
     const mode = String(process.env.EMAIL_MODE || 'mock').trim().toLowerCase();
@@ -148,48 +149,17 @@ function enforceEmailStartupConfig() {
     return { ok: true, missing: [] };
 }
 
-function resolveGoogleKeyFile() {
-    const triedPaths = [];
-
-    if (process.env.GOOGLE_APPLICATION_CREDENTIALS) {
-        const resolvedPath = path.resolve(process.env.GOOGLE_APPLICATION_CREDENTIALS);
-        triedPaths.push(resolvedPath);
-        if (fs.existsSync(resolvedPath)) {
-            return { keyFile: resolvedPath, triedPaths };
-        }
-    }
-
-    const localKeyFile = path.join(__dirname, 'service-account.json');
-    triedPaths.push(localKeyFile);
-    return {
-        keyFile: fs.existsSync(localKeyFile) ? localKeyFile : null,
-        triedPaths
-    };
-}
-
-// Load or authenticate using a service account JSON key.
+// Load and validate Google service account credentials from the environment.
 let auth;
-let googleKeyFile;
 let googleCredentials;
 let googleAuthError;
-let googleCredentialPaths = [];
 
 function initializeGoogleAuth() {
-    const resolvedGoogleKey = resolveGoogleKeyFile();
-    googleKeyFile = resolvedGoogleKey.keyFile;
-    googleCredentialPaths = resolvedGoogleKey.triedPaths;
-
-    if (!googleKeyFile) {
-        throw new Error(`Google credentials file not found. Tried: ${googleCredentialPaths.join(', ')}`);
-    }
-
-    const keyFileContents = fs.readFileSync(googleKeyFile, 'utf8');
-    googleCredentials = JSON.parse(keyFileContents);
-
-    auth = new google.auth.GoogleAuth({
-        keyFilename: googleKeyFile,
-        scopes: googleScopes
-    });
+    const googleAuth = createGoogleSheetsAuth();
+    auth = googleAuth.auth;
+    googleCredentials = googleAuth.credentials;
+    googleAuthError = null;
+    return googleAuth;
 }
 
 try {
@@ -212,9 +182,12 @@ app.get('/api/health', (req, res) => {
             sheets: authStatus ? 'available' : 'unavailable',
             email: emailReady ? 'available' : 'unavailable'
         },
-        googleCredentialsPath: googleKeyFile || null,
-        googleCredentialPathsTried: googleCredentialPaths,
         googleServiceAccount: googleCredentials?.client_email || null,
+        googleAuthError: googleAuthError ? {
+            message: googleAuthError.message,
+            code: googleAuthError.appCode || 'GOOGLE_AUTH_ERROR',
+            details: googleAuthError.details || null
+        } : null,
         emailConfig: {
             provider: 'nodemailer',
             mode: emailConfig.mode,
@@ -262,6 +235,31 @@ function logEmailError(error) {
     if (error.response?.data) console.error('[email] API response:', JSON.stringify(error.response.data, null, 2));
     if (error.providerResponse) console.error('[email] Provider response:', JSON.stringify(error.providerResponse, null, 2));
     if (error.stack) console.error('[email] Stack:', error.stack);
+}
+
+async function getAuthenticatedSheetsApi() {
+    try {
+        const googleClient = await createGoogleSheetsClient();
+        auth = googleClient.auth;
+        googleCredentials = googleClient.credentials;
+        googleAuthError = null;
+        return googleClient.sheetsApi;
+    } catch (error) {
+        googleAuthError = error;
+        console.error('[sheets] Google authentication failed:', error.message);
+        if (error.details) console.error('[sheets] Details:', error.details);
+        throw error;
+    }
+}
+
+function sendGoogleError(res, error, fallbackMessage = 'Google Sheets API request failed.') {
+    const status = error.httpStatus || error.code || 500;
+    return res.status(status).json({
+        success: false,
+        error: error.appCode ? error.message : fallbackMessage,
+        code: error.appCode || 'GOOGLE_SHEETS_API_REQUEST_FAILED',
+        details: error.details || error.message || null
+    });
 }
 
 // API Endpoint: send email
@@ -587,21 +585,7 @@ app.get('/api/get-sheet', async (req, res) => {
     }
 
     try {
-        if (!auth) {
-            try {
-                initializeGoogleAuth();
-            } catch (innerError) {
-                googleAuthError = innerError;
-                console.error('Google Auth initialization retry failed.', innerError);
-                return res.status(500).json({
-                    error: googleAuthError.message,
-                    code: 'GOOGLE_AUTH_NOT_INITIALIZED',
-                    credentialPathsTried: googleCredentialPaths
-                });
-            }
-        }
-
-        const sheetsApi = google.sheets({ version: 'v4', auth });
+        const sheetsApi = await getAuthenticatedSheetsApi();
 
         // Fetch spreadsheet metadata to discover all worksheets
         const metadata = await sheetsApi.spreadsheets.get({ spreadsheetId });
@@ -660,10 +644,14 @@ app.get('/api/get-sheet', async (req, res) => {
         });
     } catch (error) {
         const status = error.code === 403 || error.code === 404 ? error.code : 502;
-        console.error('Failed to fetch from Google Sheets API:', error.message);
+        console.error('Google Sheets API request failed:', error.message);
+        if (error.appCode) {
+            return sendGoogleError(res, error);
+        }
         res.status(status).json({
-            error: 'Failed to fetch live Google Sheet data.',
-            code: 'GOOGLE_SHEETS_FETCH_ERROR',
+            success: false,
+            error: 'Google Sheets API request failed.',
+            code: 'GOOGLE_SHEETS_API_REQUEST_FAILED',
             details: error.message
         });
     }
@@ -682,20 +670,7 @@ app.post('/api/update-sheet-row', async (req, res) => {
     }
 
     try {
-        if (!auth) {
-            try {
-                initializeGoogleAuth();
-            } catch (innerError) {
-                googleAuthError = innerError;
-                console.error('Google Auth initialization retry failed.', innerError);
-                return res.status(500).json({
-                    error: googleAuthError.message,
-                    code: 'GOOGLE_AUTH_NOT_INITIALIZED'
-                });
-            }
-        }
-
-        const sheetsApi = google.sheets({ version: 'v4', auth });
+        const sheetsApi = await getAuthenticatedSheetsApi();
 
         // 1. Fetch current values to locate the candidate row and headers
         const resp = await sheetsApi.spreadsheets.values.get({
@@ -802,9 +777,14 @@ app.post('/api/update-sheet-row', async (req, res) => {
 
         res.json({ success: true, rowNumber: sheetRowNumber, message: `Successfully updated row ${sheetRowNumber}.` });
     } catch (error) {
-        console.error('Failed to update Google Sheet row:', error.message);
+        console.error('Google Sheets API request failed:', error.message);
+        if (error.appCode) {
+            return sendGoogleError(res, error);
+        }
         res.status(502).json({
-            error: 'Failed to update Google Sheet row.',
+            success: false,
+            error: 'Google Sheets API request failed.',
+            code: 'GOOGLE_SHEETS_API_REQUEST_FAILED',
             details: error.message
         });
     }
