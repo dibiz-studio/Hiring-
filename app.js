@@ -1,4 +1,4 @@
-import { WorkflowEngine, PRESETS } from "./workflow.js";
+import { WorkflowEngine, PRESETS, STATUS, hasEmailLockedStatus, isNewCandidateStatus, isTruthyFlag, normalizeStatusValue } from "./workflow.js";
 import { WorkflowCanvas } from "./canvas.js";
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -25,6 +25,41 @@ document.addEventListener("DOMContentLoaded", () => {
     } catch {
       return false;
     }
+  }
+
+  function statusIs(row, status) {
+    return normalizeStatusValue(row?.status).toLowerCase() === status.toLowerCase();
+  }
+
+  function rowKey(row) {
+    if (!row) return "";
+    if (row.rowKey) return String(row.rowKey);
+    if (row.rowNumber) return `row-${row.rowNumber}`;
+    return String(row.id || "");
+  }
+
+  function findRowByKey(key) {
+    const target = String(key || "");
+    return engine.rows.find(row => rowKey(row) === target) || null;
+  }
+
+  function rowCells(row) {
+    if (Array.isArray(row)) return row;
+    if (Array.isArray(row?.cells)) return row.cells;
+    if (Array.isArray(row?.values)) return row.values;
+    return [];
+  }
+
+  function normalizeSheetNameForMatch(sheetName) {
+    return String(sheetName || "").trim().toLowerCase();
+  }
+
+  function resolveSheetName(sheetNames, requestedSheetName) {
+    const names = Array.isArray(sheetNames) ? sheetNames.map(String) : [];
+    const requested = String(requestedSheetName || "");
+    return names.find(name => name === requested)
+      || names.find(name => normalizeSheetNameForMatch(name) === normalizeSheetNameForMatch(requested))
+      || "";
   }
 
   function getBackendCandidates(path) {
@@ -109,16 +144,18 @@ document.addEventListener("DOMContentLoaded", () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(emailData)
       });
-      
+
       const result = await response.json();
       if (!response.ok) {
         throw new Error(result.details || result.error || 'Email server failed');
       }
       console.log("Email sent successfully!", result);
       showToast(`Email dispatched to ${emailData.to}`, "success");
+      return true;
     } catch (error) {
       console.error("Failed to send email:", error);
       showToast(`Email dispatch failed: ${error.message}`, "error");
+      return false;
     }
   }
 
@@ -154,9 +191,37 @@ document.addEventListener("DOMContentLoaded", () => {
   engine.onEmailSendCallback = sendEmailViaBackend;
 
   // Helper function to fetch spreadsheet data from backend
-  async function fetchSheetData(url) {
+  async function fetchSheetData(url, options = {}) {
+    if (isRunning && !options.allowDuringRun) {
+      engine.log("System", "Spreadsheet refresh ignored while workflow is running.", "system");
+      return false;
+    }
     const sheetLoading = document.getElementById("sheet-loading");
     if (sheetLoading) sheetLoading.classList.add("active");
+    isSheetLoading = true;
+    syncRunButtonState();
+    const previousSheetName = engine.selectedSheetName;
+    const hasExplicitSheetRequest = Object.prototype.hasOwnProperty.call(options, "selectedSheetName");
+    const requestedSheetName = String(options.selectedSheetName ?? (
+      options.preserveSelectedSheet !== false ? previousSheetName : ""
+    ));
+    const requestedSheetLabel = requestedSheetName.trim();
+    if (options.clearBeforeLoad !== false) {
+      engine.clearWorkflowState({
+        selectedSheetName: requestedSheetName || previousSheetName,
+        clearWorkbook: true,
+        clearLogs: options.clearLogs !== false
+      });
+      selectedRowId = null;
+      selectedEmailId = null;
+      selectedDashboardRowId = null;
+      if (terminalLogs && options.clearLogs !== false) {
+        terminalLogs.innerHTML = "";
+      }
+      if (requestedSheetLabel) {
+        engine.log("System", `Selected Sheet: ${requestedSheetLabel}`, "system");
+      }
+    }
     try {
       const data = await fetchJsonFromBackend(
         `/api/get-sheet?url=${encodeURIComponent(url)}`,
@@ -174,13 +239,40 @@ document.addEventListener("DOMContentLoaded", () => {
           }]
         });
         syncSheetSelector();
-        return;
+        return false;
+      }
+      if (hasExplicitSheetRequest && requestedSheetLabel) {
+        const resolvedSheetName = resolveSheetName(data.sheetNames, requestedSheetName);
+        if (!resolvedSheetName) {
+          throw new Error(`Sheet "${requestedSheetLabel}" was not found in the selected spreadsheet.`);
+        }
+        data.selectedSheetName = resolvedSheetName;
+      } else if (options.preserveSelectedSheet !== false && previousSheetName) {
+        const preservedSheetName = resolveSheetName(data.sheetNames, previousSheetName);
+        if (preservedSheetName) {
+          data.selectedSheetName = preservedSheetName;
+        }
       }
       engine.setWorkbook(data);
-      selectedRowId = null;
-      selectedEmailId = null;
+      if (options.preserveSelection !== true) {
+        selectedRowId = null;
+        selectedEmailId = null;
+        selectedDashboardRowId = null;
+      }
       syncSheetSelector();
+      const selectedSheet = engine.getSelectedSheet();
+      const rowsLoaded = selectedSheet?.rows?.length || 0;
+      console.log("Selected Sheet:", engine.selectedSheetName || "None");
+      console.log("Rows Loaded:", rowsLoaded);
+      console.log("Processing Queue Size:", engine.rows.length);
+      console.log("Current Role:", engine.rows[0]?.role || engine.rows[0]?.position || engine.selectedSheetName || "None");
+      console.log("Current Spreadsheet:", engine.sheetLink || url || "None");
       console.log("Spreadsheet workbook loaded successfully:", data);
+      if (!rowsLoaded) {
+        showToast(`The selected sheet "${engine.selectedSheetName || "None"}" contains no data rows.`, "warning");
+        return false;
+      }
+      return true;
     } catch (error) {
       console.error("Failed to load spreadsheet:", error);
       if (String(error.message || "").includes("old sheet reader")) {
@@ -199,10 +291,22 @@ document.addEventListener("DOMContentLoaded", () => {
       } else {
         alert(`Failed to fetch sheet data: ${error.message}`);
       }
+      return false;
     } finally {
+      isSheetLoading = false;
       if (sheetLoading) sheetLoading.classList.remove("active");
       updateUI();
     }
+  }
+
+  async function loadSheet(selectedSheetName) {
+    return fetchSheetData(engine.sheetLink || configSheetLink.value, {
+      selectedSheetName,
+      preserveSelection: false,
+      clearBeforeLoad: true,
+      clearLogs: true,
+      allowDuringRun: true
+    });
   }
 
   // DOM ELEMENTS
@@ -267,9 +371,25 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // RUNTIME RUN VARIABLES
   let isRunning = false;
+  let isSheetLoading = false;
   let runInterval = null;
   let selectedRowId = null;
   let selectedEmailId = null;
+  let selectedDashboardRowId = null;
+
+  const selectedSheetCanRun = () => {
+    if (isSheetLoading || isRunning) return false;
+    if (!engine.sheetLink || !engine.sheetLink.includes("docs.google.com")) return engine.rows.length > 0;
+    const selectedSheet = engine.getSelectedSheet();
+    return Boolean(selectedSheet && !selectedSheet.error && selectedSheet.headers.length && selectedSheet.rows.length);
+  };
+
+  const syncRunButtonState = () => {
+    if (!btnPlay) return;
+    const canRun = selectedSheetCanRun();
+    btnPlay.classList.toggle("disabled", !canRun);
+    btnPlay.disabled = !canRun;
+  };
 
   const syncSheetSelector = () => {
     if (!configSheetSelector) return;
@@ -342,49 +462,52 @@ document.addEventListener("DOMContentLoaded", () => {
     queueCount.textContent = engine.rows.length;
 
     engine.rows.forEach(r => {
+      const key = rowKey(r);
       const item = document.createElement("div");
-      item.className = `queue-item ${selectedRowId === r.id ? "active" : ""}`;
+      item.className = `queue-item ${selectedRowId === key ? "active" : ""}`;
       
       let badgeClass = "pending";
-      if (r.status === "Interview Scheduled" || r.status === "Assignment Sent") badgeClass = "shortlisted";
-      else if (r.status === "Rejected") badgeClass = "rejected";
-      else if (r.status === "In Progress") badgeClass = "processing";
+      if (r.status === "Interview Scheduled" || r.status === "Assignment Sent" || r.status === "Hired" || r.status === "Hired Completed") badgeClass = "shortlisted";
+      else if (r.status === "Rejected" || r.status === "Screening Rejection Email Sent") badgeClass = "rejected";
+      else if (r.status === "Unhired" || r.status === "Unhired Completed" || r.status === "Interview Rejection Email Sent") badgeClass = "rejected";
+      else if (r.status === "AI Screening") badgeClass = "processing";
       else if ((r.status || '').startsWith("Error")) badgeClass = "error";
 
       item.innerHTML = `
         <div class="queue-item-header">
           <span class="queue-item-name">${(r.name || '').trim()}</span>
-          <span class="queue-item-badge ${badgeClass}">${r.status === "Pending" ? "Queued" : r.status}</span>
+          <span class="queue-item-badge ${badgeClass}">${r.status || "New"}</span>
         </div>
-        <div class="queue-item-detail">${r.id} &bull; ${r.email || "No email"}</div>
+        <div class="queue-item-detail">${r.id || `Row ${r.rowNumber}`} &bull; Sheet row ${r.rowNumber || "-"} &bull; ${r.email || "No email"}</div>
       `;
       item.addEventListener("click", () => {
-        selectedRowId = r.id;
+        selectedRowId = key;
         updateUI();
       });
       queueList.appendChild(item);
     });
 
     // 2. Inspector Panel Update
-    const activeRow = engine.rows.find(r => r.id === (selectedRowId || (engine.activeRowIndex !== -1 ? engine.rows[engine.activeRowIndex].id : null)));
+    const activeRow = findRowByKey(selectedRowId) || (engine.activeRowIndex !== -1 ? engine.rows[engine.activeRowIndex] : null);
     if (activeRow) {
       inspectEmpty.classList.add("hide");
       inspectContainer.classList.remove("hide");
       inspectName.textContent = activeRow.cleanedName || activeRow.name;
 
       let badgeClass = "pending";
-      if (activeRow.status === "Interview Scheduled" || activeRow.status === "Assignment Sent") badgeClass = "shortlisted";
-      else if (activeRow.status === "Rejected") badgeClass = "rejected";
-      else if (activeRow.status === "In Progress") badgeClass = "processing";
+      if (activeRow.status === "Interview Scheduled" || activeRow.status === "Assignment Sent" || activeRow.status === "Hired" || activeRow.status === "Hired Completed") badgeClass = "shortlisted";
+      else if (activeRow.status === "Rejected" || activeRow.status === "Screening Rejection Email Sent") badgeClass = "rejected";
+      else if (activeRow.status === "Unhired" || activeRow.status === "Unhired Completed" || activeRow.status === "Interview Rejection Email Sent") badgeClass = "rejected";
+      else if (activeRow.status === "AI Screening") badgeClass = "processing";
       else if ((activeRow.status || '').startsWith("Error")) badgeClass = "error";
 
       inspectBadge.className = `badge ${badgeClass}`;
-      inspectBadge.textContent = activeRow.status === "Pending" ? "Queued" : activeRow.status;
+      inspectBadge.textContent = activeRow.status || "New";
 
       // Render inspect metrics dynamically
       inspectMetricsGrid.innerHTML = "";
       Object.keys(activeRow).forEach(key => {
-        if (["currentNode", "history", "sanitizationLogs", "status", "processedDate", "isEmailValid", "isQualified", "isBangalore", "cleanedName"].includes(key)) return;
+        if (["currentNode", "history", "sanitizationLogs", "status", "processedDate", "isEmailValid", "isQualified", "isBangalore", "cleanedName", "rawCells", "rawValues", "rowKey"].includes(key)) return;
         const val = activeRow[key];
         const metricDiv = document.createElement("div");
         metricDiv.className = "metric";
@@ -445,10 +568,11 @@ document.addEventListener("DOMContentLoaded", () => {
         sheetBody.appendChild(tr);
       } else {
         selectedSheet.rows.forEach(row => {
+          const cells = rowCells(row);
           const tr = document.createElement("tr");
           selectedSheet.headers.forEach((_, colIndex) => {
             const td = document.createElement("td");
-            td.textContent = row[colIndex] ?? "";
+            td.textContent = cells[colIndex] ?? "";
             tr.appendChild(td);
           });
           sheetBody.appendChild(tr);
@@ -535,6 +659,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     // Refresh recruitment dashboard UI
     updateDashboardUI();
+    syncRunButtonState();
   };
 
   // INJECT TERMINAL LOG ENTRIES
@@ -550,9 +675,28 @@ document.addEventListener("DOMContentLoaded", () => {
     updateUI();
   };
 
+  engine.onStatusUpdateCallback = (row, updates) => {
+    return saveRowStatusChange(row, updates).catch(error => {
+      console.error("Automatic status update failed:", error);
+      showToast(`Automatic status update failed: ${error.message}`, "warning");
+      throw error;
+    });
+  };
+
   // PLAYBACK CONTROL SWITCH LOOP
-  const triggerStep = () => {
-    const isStepping = engine.step();
+  let isStepInFlight = false;
+  const triggerStep = async () => {
+    if (isStepInFlight) return;
+    isStepInFlight = true;
+    let isStepping = false;
+    try {
+      isStepping = await engine.step();
+    } catch (error) {
+      console.error("Workflow step failed:", error);
+      showToast(`Workflow step failed: ${error.message}`, "error");
+    } finally {
+      isStepInFlight = false;
+    }
     if (!isStepping) {
       clearInterval(runInterval);
       runInterval = null;
@@ -566,20 +710,47 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   };
 
-  const startLoop = () => {
+  const startLoop = async () => {
     if (isRunning) return;
     isRunning = true;
-    
     btnPlay.classList.add("disabled");
+    btnPlay.disabled = true;
     btnPause.classList.remove("disabled");
-
     engineStatusDot.className = "status-indicator running";
-    engineStatusText.textContent = "Screening Running";
+    engineStatusText.textContent = "Workflow Running";
 
-    const delay = getSpeedDelay(parseInt(sliderSpeed.value));
-    runInterval = setInterval(() => {
-      triggerStep();
-    }, delay);
+    syncGates();
+    if (engine.sheetLink && (engine.sheetLink || '').includes("docs.google.com")) {
+      const requestedSheetName = configSheetSelector?.value || engine.selectedSheetName;
+      const loaded = await loadSheet(requestedSheetName);
+      if (!loaded) {
+        showToast(`Cannot run until "${requestedSheetName || "the selected sheet"}" has loaded data rows.`, "warning");
+        isRunning = false;
+        btnPlay.classList.remove("disabled");
+        btnPlay.disabled = false;
+        btnPause.classList.add("disabled");
+        engineStatusDot.className = "status-indicator idle";
+        engineStatusText.textContent = "System Idle";
+        syncRunButtonState();
+        return;
+      }
+    }
+
+    try {
+      await engine.processAllCandidates();
+      showToast("Workflow run completed without restarting completed stages.", "success");
+    } catch (error) {
+      console.error("Workflow run failed:", error);
+      showToast(`Workflow run failed: ${error.message}`, "error");
+    } finally {
+      isRunning = false;
+      btnPlay.classList.remove("disabled");
+      btnPlay.disabled = false;
+      btnPause.classList.add("disabled");
+      engineStatusDot.className = "status-indicator idle";
+      engineStatusText.textContent = "System Idle";
+      syncRunButtonState();
+    }
   };
 
   const pauseLoop = () => {
@@ -587,6 +758,7 @@ document.addEventListener("DOMContentLoaded", () => {
     isRunning = false;
 
     btnPlay.classList.remove("disabled");
+    btnPlay.disabled = false;
     btnPause.classList.add("disabled");
 
     engineStatusDot.className = "status-indicator paused";
@@ -597,10 +769,10 @@ document.addEventListener("DOMContentLoaded", () => {
   };
 
   // CONTROL BUTTONS EVENT LISTENER BINDINGS
-  btnPlay.addEventListener("click", () => {
+  btnPlay.addEventListener("click", async () => {
     if (btnPlay.classList.contains("disabled")) return;
     if (!validateAssignmentLink()) return;
-    startLoop();
+    await startLoop();
   });
 
   btnPause.addEventListener("click", () => {
@@ -608,10 +780,10 @@ document.addEventListener("DOMContentLoaded", () => {
     pauseLoop();
   });
 
-  btnStep.addEventListener("click", () => {
+  btnStep.addEventListener("click", async () => {
+    if (isRunning) return;
     if (!validateAssignmentLink()) return;
-    pauseLoop();
-    triggerStep();
+    await startLoop();
   });
 
   btnReset.addEventListener("click", () => {
@@ -628,7 +800,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const val = parseFloat(e.target.value);
     speedValText.textContent = `${val.toFixed(1)}x`;
     
-    if (isRunning) {
+    if (isRunning && runInterval) {
       clearInterval(runInterval);
       const delay = getSpeedDelay(val);
       runInterval = setInterval(() => {
@@ -642,8 +814,18 @@ document.addEventListener("DOMContentLoaded", () => {
   configPreset.addEventListener("change", (e) => {
     pauseLoop();
     const activePreset = e.target.value;
-    engine.loadPreset(activePreset);
-    configSheetLink.value = engine.sheetLink;
+    const currentSheetLink = engine.sheetLink || configSheetLink.value;
+    const hasLoadedWorkbook = Array.isArray(engine.sheets) && engine.sheets.length > 0 && engine.sheetLink && engine.sheetLink.includes("docs.google.com");
+    engine.loadPreset(activePreset, {
+      preserveWorkbook: hasLoadedWorkbook,
+      preserveSheetLink: Boolean(currentSheetLink)
+    });
+    if (currentSheetLink) {
+      engine.setSheetLink(currentSheetLink);
+      configSheetLink.value = currentSheetLink;
+    } else {
+      configSheetLink.value = engine.sheetLink;
+    }
     syncSheetSelector();
     
     selectedRowId = null;
@@ -660,16 +842,15 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     renderSpawnerFields();
-    
-    if (engine.sheetLink && (engine.sheetLink || '').includes("docs.google.com")) {
-      fetchSheetData(engine.sheetLink);
-    } else {
-      updateUI();
-    }
+    updateUI();
   });
 
   // SPREADSHEET URL UPDATE
   configSheetLink.addEventListener("input", (e) => {
+    if (isRunning) {
+      engine.log("System", "Spreadsheet URL change ignored while workflow is running.", "system");
+      return;
+    }
     const newUrl = e.target.value;
     engine.setSheetLink(newUrl);
     
@@ -679,12 +860,23 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   if (configSheetSelector) {
-    configSheetSelector.addEventListener("change", (e) => {
+    configSheetSelector.addEventListener("change", async (e) => {
+      if (isRunning) {
+        engine.log("System", "Sheet selection change ignored while workflow is running.", "system");
+        syncSheetSelector();
+        return;
+      }
       pauseLoop();
-      engine.selectSheet(e.target.value);
-      selectedRowId = null;
-      selectedEmailId = null;
-      updateUI();
+      const selectedSheetName = e.target.value;
+      if (engine.sheetLink && (engine.sheetLink || '').includes("docs.google.com")) {
+        await loadSheet(selectedSheetName);
+      } else {
+        engine.selectSheet(selectedSheetName);
+        selectedRowId = null;
+        selectedEmailId = null;
+        selectedDashboardRowId = null;
+        updateUI();
+      }
     });
   }
 
@@ -705,13 +897,13 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!isCodingAssignment && assignmentLinkError) assignmentLinkError.style.display = "none";
   };
 
-  // Validates the assignment link field; returns true if valid
+  // Validates the optional assignment link override; role defaults are used when empty.
   const validateAssignmentLink = () => {
     if (configAction.value !== "coding_assignment") return true;
     const val = configAssignmentLink ? configAssignmentLink.value.trim() : "";
-    if (!val || !isValidHttpUrl(val)) {
+    if (val && !isValidHttpUrl(val)) {
       if (assignmentLinkError) {
-        assignmentLinkError.textContent = !val ? "Assignment link is required." : "Enter a valid http or https assignment link.";
+        assignmentLinkError.textContent = "Enter a valid http or https assignment link.";
       }
       if (assignmentLinkError) assignmentLinkError.style.display = "block";
       if (assignmentLinkGroup) assignmentLinkGroup.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -803,8 +995,6 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   // === ADMIN DASHBOARD STATE & OPERATIONS ===
-  let selectedDashboardRowId = null;
-
   const updateDashboardUI = () => {
     const tableBody = document.getElementById("dashboard-candidate-rows");
     if (!tableBody) return;
@@ -817,7 +1007,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (filterVal === "all") return true;
       const s = String(r.status || "").trim();
       if (filterVal === "Pending Review") {
-        return s === "New" || s === "Pending Review" || s === "Pending" || s === "";
+        return isNewCandidateStatus(s);
       }
       return s.toLowerCase() === filterVal.toLowerCase();
     });
@@ -828,28 +1018,29 @@ document.addEventListener("DOMContentLoaded", () => {
       tableBody.appendChild(tr);
     } else {
       filteredRows.forEach(r => {
+        const key = rowKey(r);
         const tr = document.createElement("tr");
-        tr.className = `dashboard-row ${selectedDashboardRowId === r.id ? "active" : ""}`;
+        tr.className = `dashboard-row ${selectedDashboardRowId === key ? "active" : ""}`;
         
         let badgeClass = "pending";
         const status = String(r.status || "").trim();
         if (status === "Approved") badgeClass = "shortlisted"; // green/cyan
         else if (status === "Assignment Sent") badgeClass = "processing"; // Purple
         else if (status === "Interview Scheduled") badgeClass = "shortlisted"; // green/cyan
-        else if (status === "Completed") badgeClass = "shortlisted"; // green/cyan
-        else if (status === "Rejected") badgeClass = "rejected";
-        else if (status === "In Progress") badgeClass = "processing";
+        else if (status === "Selected" || status === "Not Selected" || status === "Hired" || status === "Hired Completed" || status === "Completed") badgeClass = "shortlisted"; // green/cyan
+        else if (status === "Rejected" || status === "Screening Rejection Email Sent" || status === "Unhired" || status === "Unhired Completed" || status === "Interview Rejection Email Sent") badgeClass = "rejected";
+        else if (status === "AI Screening") badgeClass = "processing";
         else if (status.startsWith("Error")) badgeClass = "error";
 
         tr.innerHTML = `
-          <td>${r.id}</td>
+          <td>${r.id || `Row ${r.rowNumber}`}</td>
           <td><strong>${(r.name || '').trim()}</strong></td>
           <td>${r.position || r.role || "-"}</td>
           <td><span class="score-pill" style="background: rgba(234, 88, 12, 0.15); color: var(--accent-cyan); padding: 2px 8px; border-radius: 12px; font-weight: bold;">${r.aiScore || "-"}</span></td>
           <td><span class="queue-item-badge ${badgeClass}">${status || "New"}</span></td>
         `;
         tr.addEventListener("click", () => {
-          selectedDashboardRowId = r.id;
+          selectedDashboardRowId = key;
           updateDashboardUI();
         });
         tableBody.appendChild(tr);
@@ -857,7 +1048,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     // Detail Pane population
-    const activeRow = engine.rows.find(r => r.id === selectedDashboardRowId);
+    const activeRow = findRowByKey(selectedDashboardRowId);
     const detailEmpty = document.getElementById("dashboard-detail-empty");
     const detailContent = document.getElementById("dashboard-detail-content");
 
@@ -896,8 +1087,8 @@ document.addEventListener("DOMContentLoaded", () => {
         if (status === "Approved") badgeClass = "shortlisted";
         else if (status === "Assignment Sent") badgeClass = "processing";
         else if (status === "Interview Scheduled") badgeClass = "shortlisted";
-        else if (status === "Completed") badgeClass = "shortlisted";
-        else if (status === "Rejected") badgeClass = "rejected";
+        else if (status === "Selected" || status === "Not Selected" || status === "Hired" || status === "Hired Completed" || status === "Completed") badgeClass = "shortlisted";
+        else if (status === "Rejected" || status === "Screening Rejection Email Sent" || status === "Unhired" || status === "Unhired Completed" || status === "Interview Rejection Email Sent") badgeClass = "rejected";
         badge.className = `badge ${badgeClass}`;
       }
 
@@ -907,14 +1098,22 @@ document.addEventListener("DOMContentLoaded", () => {
       const btnSendAssign = document.getElementById("btn-db-send-assign");
       const btnResendAssign = document.getElementById("btn-db-resend-assign");
       const btnSchedule = document.getElementById("btn-db-schedule-interview");
+      const btnInterviewComplete = document.getElementById("btn-db-interview-complete");
+      const btnMarkHired = document.getElementById("btn-db-mark-hired");
+      const btnMarkUnhired = document.getElementById("btn-db-mark-unhired");
+      const btnResendEmail = document.getElementById("btn-db-resend-email");
 
-      const isPending = status === "New" || status === "Pending Review" || status === "Pending" || status === "";
+      const isPending = isNewCandidateStatus(status);
       
       if (btnApprove) btnApprove.style.display = isPending ? "inline-block" : "none";
-      if (btnReject) btnReject.style.display = (status !== "Rejected" && status !== "Completed") ? "inline-block" : "none";
+      if (btnReject) btnReject.style.display = (![STATUS.REJECTED, STATUS.UNHIRED, STATUS.HIRED, STATUS.COMPLETED].includes(status)) ? "inline-block" : "none";
       if (btnSendAssign) btnSendAssign.style.display = status === "Approved" ? "inline-block" : "none";
       if (btnResendAssign) btnResendAssign.style.display = status === "Assignment Sent" ? "inline-block" : "none";
       if (btnSchedule) btnSchedule.style.display = (status === "Approved" || status === "Assignment Sent") ? "inline-block" : "none";
+      if (btnInterviewComplete) btnInterviewComplete.style.display = status === "Interview Scheduled" ? "inline-block" : "none";
+      if (btnMarkHired) btnMarkHired.style.display = (status === "Assignment Sent" || status === "Assignment Submitted" || status === "Interview Scheduled") ? "inline-block" : "none";
+      if (btnMarkUnhired) btnMarkUnhired.style.display = (status === "Assignment Sent" || status === "Assignment Submitted" || status === "Interview Scheduled") ? "inline-block" : "none";
+      if (btnResendEmail) btnResendEmail.style.display = (![STATUS.COMPLETED].includes(status)) ? "inline-block" : "none";
     } else {
       detailEmpty?.classList.remove("hide");
       detailContent?.classList.add("hide");
@@ -922,6 +1121,10 @@ document.addEventListener("DOMContentLoaded", () => {
   };
 
   async function saveRowStatusChange(row, updates) {
+    if (!row?.rowNumber) {
+      throw new Error(`Cannot update Google Sheets row for ${row?.id || "candidate"} because rowNumber is missing.`);
+    }
+
     // Update locally in frontend memory
     Object.assign(row, updates);
     
@@ -929,27 +1132,47 @@ document.addEventListener("DOMContentLoaded", () => {
     const selectedSheet = engine.getSelectedSheet();
     if (selectedSheet) {
       const headers = selectedSheet.headers.map(h => String(h || '').trim().toLowerCase());
-      const idColIndex = headers.findIndex(h => h === 'id');
-      if (idColIndex !== -1) {
-        const rowIndex = selectedSheet.rows.findIndex(cells => String(cells[idColIndex] || '').trim() === String(row.id).trim());
-        if (rowIndex !== -1) {
-          const mapUpdates = {
-            status: 'Status',
-            processedDate: 'Processed Date',
-            assignmentLink: 'Assignment Link',
-            assignmentSentDate: 'Assignment Sent Date',
-            sentBy: 'Sent By'
-          };
-          for (const [key, val] of Object.entries(updates)) {
-            const columnName = mapUpdates[key] || key;
-            let colIndex = selectedSheet.headers.findIndex(h => String(h || '').trim().toLowerCase() === columnName.toLowerCase());
-            if (colIndex === -1) {
-              selectedSheet.headers.push(columnName);
-              colIndex = selectedSheet.headers.length - 1;
-              selectedSheet.rows.forEach(r => r.push(''));
-            }
-            selectedSheet.rows[rowIndex][colIndex] = String(val);
+      const rowIndex = selectedSheet.rows.findIndex(sheetRow => Number(sheetRow?.rowNumber) === Number(row.rowNumber));
+      if (rowIndex !== -1) {
+        const mapUpdates = {
+          status: 'Status',
+          processedDate: 'Processed Date',
+          assignmentLink: 'Assignment Link',
+          assignmentSentDate: 'Assignment Sent Date',
+          assignmentSent: 'Assignment Sent',
+          screeningRejectionSent: 'Screening Rejection Sent',
+          hiringEmailSent: 'Hiring Email Sent',
+          interviewRejectionSent: 'Interview Rejection Sent',
+          lastUpdated: 'Last Updated',
+          notes: 'Notes',
+          role: 'Role',
+          sentBy: 'Sent By',
+          emailSent: 'Email Sent',
+          assignmentEmailSent: 'Assignment Email Sent',
+          hiredEmailSent: 'Hiring Email Sent',
+          interviewRejectionEmailSent: 'Interview Rejection Email Sent',
+          processCompleted: 'Process Completed',
+          score: 'Score',
+          decisionReason: 'Decision Reason'
+        };
+        for (const [key, val] of Object.entries(updates)) {
+          const columnName = mapUpdates[key] || key;
+          let colIndex = selectedSheet.headers.findIndex(h => String(h || '').trim().toLowerCase() === columnName.toLowerCase());
+          if (colIndex === -1) {
+            selectedSheet.headers.push(columnName);
+            headers.push(columnName.toLowerCase());
+            colIndex = selectedSheet.headers.length - 1;
+            selectedSheet.rows.forEach(sheetRow => {
+              const cells = rowCells(sheetRow);
+              while (cells.length <= colIndex) cells.push('');
+              if (!Array.isArray(sheetRow) && Array.isArray(sheetRow.cells)) sheetRow.cells = cells;
+            });
           }
+          const cells = rowCells(selectedSheet.rows[rowIndex]);
+          while (cells.length <= colIndex) {
+            cells.push('');
+          }
+          cells[colIndex] = String(val);
         }
       }
     }
@@ -960,19 +1183,33 @@ document.addEventListener("DOMContentLoaded", () => {
     // Call backend endpoint to write updates directly to Google Sheets
     if (engine.sheetLink && engine.sheetLink.includes("docs.google.com")) {
       try {
-        const response = await fetch(apiUrl('/api/update-sheet-row'), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            url: engine.sheetLink,
-            sheetName: engine.selectedSheetName,
-            rowId: row.id,
-            updates
-          })
-        });
-        const result = await response.json();
-        if (!response.ok) {
-          throw new Error(result.error || result.details || 'Google Sheets update failed');
+        let result = null;
+        let lastError = null;
+        for (let attempt = 1; attempt <= 2; attempt += 1) {
+          try {
+            const response = await fetch(apiUrl('/api/update-sheet-row'), {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                url: engine.sheetLink,
+                sheetName: engine.selectedSheetName,
+                rowNumber: row.rowNumber,
+                updates
+              })
+            });
+            result = await response.json();
+            if (!response.ok) {
+              throw new Error(result.error || result.details || 'Google Sheets update failed');
+            }
+            lastError = null;
+            break;
+          } catch (error) {
+            lastError = error;
+            engine.log(row.id || `Row ${row.rowNumber}`, `Error Details: Google Sheet update attempt ${attempt} failed: ${error.message}`, "fail");
+          }
+        }
+        if (lastError) {
+          throw lastError;
         }
         console.log("Sheet row updated on Google Sheets successfully:", result);
         showToast(`Google Sheets updated for candidate ${row.name}`, "success");
@@ -981,7 +1218,7 @@ document.addEventListener("DOMContentLoaded", () => {
         showToast(`Sheets update failed: ${error.message}. Local state saved.`, "warning");
       }
     } else {
-      console.log(`[Simulated Sheet Update] Candidate ${row.id} updates:`, updates);
+      console.log(`[Simulated Sheet Update] Candidate ${row.id || `Row ${row.rowNumber}`} updates:`, updates);
     }
   }
 
@@ -1001,11 +1238,13 @@ document.addEventListener("DOMContentLoaded", () => {
   const btnDbApprove = document.getElementById("btn-db-approve");
   if (btnDbApprove) {
     btnDbApprove.addEventListener("click", async () => {
-      const activeRow = engine.rows.find(r => r.id === selectedDashboardRowId);
+      const activeRow = findRowByKey(selectedDashboardRowId);
       if (!activeRow) return;
       
       const updates = {
-        status: "Approved",
+        status: STATUS.APPROVED,
+        lastUpdated: new Date().toISOString(),
+        notes: "Approved manually by Admin.",
         processedDate: new Date().toISOString().split('T')[0]
       };
       
@@ -1019,20 +1258,27 @@ document.addEventListener("DOMContentLoaded", () => {
   const btnDbReject = document.getElementById("btn-db-reject");
   if (btnDbReject) {
     btnDbReject.addEventListener("click", async () => {
-      const activeRow = engine.rows.find(r => r.id === selectedDashboardRowId);
+      const activeRow = findRowByKey(selectedDashboardRowId);
       if (!activeRow) return;
-      
+      if (isTruthyFlag(activeRow.screeningRejectionSent)) {
+        showToast(`Rejection email blocked because Screening Rejection Sent is already TRUE.`, "warning");
+        engine.log(activeRow.id, `Manual Rejection: skipped duplicate email because Screening Rejection Sent is TRUE.`, "system");
+        return;
+      }
+
+      engine.log(activeRow.id, `Manual Rejection: Candidate rejected by Admin. Dispatching rejection notice email.`, "fail");
+
+      // Auto dispatch rejection email
+      const sent = await engine.sendEmail(activeRow, "rejection");
       const updates = {
-        status: "Rejected",
+        status: STATUS.REJECTED,
+        screeningRejectionSent: sent ? "TRUE" : activeRow.screeningRejectionSent,
+        lastUpdated: new Date().toISOString(),
+        notes: sent ? "Rejected manually by Admin; screening rejection email sent." : "Rejected manually by Admin; email failed or skipped.",
         processedDate: new Date().toISOString().split('T')[0]
       };
-      
-      engine.log(activeRow.id, `Manual Rejection: Candidate rejected by Admin. Dispatching rejection notice email.`, "fail");
-      
-      // Auto dispatch rejection email
-      engine.sendEmail(activeRow, "rejection");
       await saveRowStatusChange(activeRow, updates);
-      showToast(`Rejected candidate ${activeRow.name} (Rejection email sent)`, "info");
+      showToast(sent ? `Rejected candidate ${activeRow.name} (Rejection email sent)` : `Rejected candidate ${activeRow.name} (email failed)`, sent ? "info" : "warning");
     });
   }
 
@@ -1040,17 +1286,94 @@ document.addEventListener("DOMContentLoaded", () => {
   const btnDbSchedule = document.getElementById("btn-db-schedule-interview");
   if (btnDbSchedule) {
     btnDbSchedule.addEventListener("click", async () => {
-      const activeRow = engine.rows.find(r => r.id === selectedDashboardRowId);
+      const activeRow = findRowByKey(selectedDashboardRowId);
       if (!activeRow) return;
       
       const updates = {
-        status: "Interview Scheduled",
+        status: STATUS.INTERVIEW_SCHEDULED,
+        lastUpdated: new Date().toISOString(),
+        notes: "Interview scheduled by Admin.",
         processedDate: new Date().toISOString().split('T')[0]
       };
       
       engine.log(activeRow.id, `Manual Schedule: Candidate status updated to Interview Scheduled by Admin.`, "success");
       await saveRowStatusChange(activeRow, updates);
       showToast(`Scheduled interview for ${activeRow.name}`, "success");
+    });
+  }
+
+  const btnDbInterviewComplete = document.getElementById("btn-db-interview-complete");
+  if (btnDbInterviewComplete) {
+    btnDbInterviewComplete.addEventListener("click", async () => {
+      const activeRow = findRowByKey(selectedDashboardRowId);
+      if (!activeRow) return;
+      const updates = {
+        status: STATUS.ASSIGNMENT_SUBMITTED,
+        lastUpdated: new Date().toISOString(),
+        notes: "Interview marked complete by Admin; awaiting Hired/Unhired decision."
+      };
+      engine.log(activeRow.id, "Manual Interview Complete: status updated by Admin.", "success");
+      await saveRowStatusChange(activeRow, updates);
+      showToast(`Interview completed for ${activeRow.name}`, "success");
+    });
+  }
+
+  const btnDbMarkHired = document.getElementById("btn-db-mark-hired");
+  if (btnDbMarkHired) {
+    btnDbMarkHired.addEventListener("click", async () => {
+      const activeRow = findRowByKey(selectedDashboardRowId);
+      if (!activeRow) return;
+      await saveRowStatusChange(activeRow, {
+        status: STATUS.HIRED,
+        lastUpdated: new Date().toISOString(),
+        notes: "Marked Hired by Admin. Hiring email will be sent once on next Run."
+      });
+      engine.log(activeRow.id, "Manual Hiring Decision: marked Hired by Admin.", "success");
+      showToast(`${activeRow.name} marked Hired`, "success");
+    });
+  }
+
+  const btnDbMarkUnhired = document.getElementById("btn-db-mark-unhired");
+  if (btnDbMarkUnhired) {
+    btnDbMarkUnhired.addEventListener("click", async () => {
+      const activeRow = findRowByKey(selectedDashboardRowId);
+      if (!activeRow) return;
+      await saveRowStatusChange(activeRow, {
+        status: STATUS.UNHIRED,
+        lastUpdated: new Date().toISOString(),
+        notes: "Marked Unhired by Admin. Interview rejection email will be sent once on next Run."
+      });
+      engine.log(activeRow.id, "Manual Hiring Decision: marked Unhired by Admin.", "fail");
+      showToast(`${activeRow.name} marked Unhired`, "info");
+    });
+  }
+
+  const btnDbResendEmail = document.getElementById("btn-db-resend-email");
+  if (btnDbResendEmail) {
+    btnDbResendEmail.addEventListener("click", async () => {
+      const activeRow = findRowByKey(selectedDashboardRowId);
+      if (!activeRow) return;
+      const status = normalizeStatusValue(activeRow.status);
+      let type = "rejection";
+      if (status === STATUS.ASSIGNMENT_SENT || status === STATUS.APPROVED) type = "assignment";
+      else if (status === STATUS.HIRED) type = "hired";
+      else if (status === STATUS.UNHIRED) type = "interview-rejection";
+
+      const roleConfig = engine.getRoleConfig(activeRow);
+      const success = await engine.sendEmail(activeRow, type, {
+        force: true,
+        assignmentLink: activeRow.assignmentLink || engine.assignmentLink || roleConfig.assignmentLink,
+        templateName: roleConfig.assignmentTemplate
+      });
+      if (!success) {
+        showToast(`Resend failed for ${activeRow.name}`, "error");
+        return;
+      }
+      await saveRowStatusChange(activeRow, {
+        lastUpdated: new Date().toISOString(),
+        notes: `Email resent explicitly by Admin (${type}).`
+      });
+      showToast(`Email resent to ${activeRow.name}`, "success");
     });
   }
 
@@ -1064,8 +1387,13 @@ document.addEventListener("DOMContentLoaded", () => {
   const btnDbSendAssign = document.getElementById("btn-db-send-assign");
   if (btnDbSendAssign) {
     btnDbSendAssign.addEventListener("click", () => {
-      const activeRow = engine.rows.find(r => r.id === selectedDashboardRowId);
+      const activeRow = findRowByKey(selectedDashboardRowId);
       if (!activeRow) return;
+      if (statusIs(activeRow, "Assignment Sent")) {
+        showToast(`Assignment already sent. Use Resend Assignment to send it again.`, "warning");
+        engine.log(activeRow.id, `Manual Assignment: blocked duplicate send because Status is "Assignment Sent".`, "system");
+        return;
+      }
       
       modalCandidateName.value = activeRow.cleanedName || activeRow.name;
       modalLink.value = engine.assignmentLink || "";
@@ -1082,7 +1410,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const btnDbResendAssign = document.getElementById("btn-db-resend-assign");
   if (btnDbResendAssign) {
     btnDbResendAssign.addEventListener("click", () => {
-      const activeRow = engine.rows.find(r => r.id === selectedDashboardRowId);
+      const activeRow = findRowByKey(selectedDashboardRowId);
       if (!activeRow) return;
       
       modalCandidateName.value = activeRow.cleanedName || activeRow.name;
@@ -1101,8 +1429,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
   document.getElementById("assignment-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const activeRow = engine.rows.find(r => r.id === selectedDashboardRowId);
+    const activeRow = findRowByKey(selectedDashboardRowId);
     if (!activeRow) return;
+    const isExplicitResend = statusIs(activeRow, "Assignment Sent");
 
     const templateName = modalTemplate.value;
     const assignmentLink = modalLink.value.trim();
@@ -1111,18 +1440,22 @@ document.addEventListener("DOMContentLoaded", () => {
     closeModal();
     engine.log(activeRow.id, `Manual Assignment: Dispatching coding assignment email. Template: ${templateName}`, "process");
 
-    const success = engine.sendEmail(activeRow, "assignment", {
+    const success = await engine.sendEmail(activeRow, "assignment", {
       assignmentLink,
       customMessage,
-      templateName
+      templateName,
+      force: isExplicitResend
     });
 
     if (success) {
       const updates = {
-        status: "Assignment Sent",
+        status: STATUS.ASSIGNMENT_SENT,
         assignmentLink,
+        assignmentSent: "TRUE",
         assignmentSentDate: new Date().toLocaleDateString(),
         sentBy: "Admin",
+        lastUpdated: new Date().toISOString(),
+        notes: isExplicitResend ? "Assignment resent explicitly by Admin." : "Assignment sent manually by Admin.",
         processedDate: new Date().toISOString().split('T')[0]
       };
       await saveRowStatusChange(activeRow, updates);

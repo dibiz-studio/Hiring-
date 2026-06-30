@@ -517,6 +517,56 @@ function quoteSheetName(sheetName) {
     return `'${String(sheetName).replace(/'/g, "''")}'`;
 }
 
+const requiredWorkflowColumns = [
+    'Status',
+    'Candidate ID',
+    'Last Updated',
+    'Assignment Sent',
+    'Screening Rejection Sent',
+    'Hiring Email Sent',
+    'Interview Rejection Sent',
+    'Notes',
+    'Role'
+];
+
+function getColLetter(index) {
+    let temp = index;
+    let letter = '';
+    while (temp >= 0) {
+        letter = String.fromCharCode((temp % 26) + 65) + letter;
+        temp = Math.floor(temp / 26) - 1;
+    }
+    return letter;
+}
+
+async function ensureWorkflowColumns(sheetsApi, spreadsheetId, sheetName, headers) {
+    const normalizedHeaders = headers.map(header => normalizeHeader(header));
+    const nextHeaders = [...headers];
+    let changed = false;
+
+    requiredWorkflowColumns.forEach(columnName => {
+        if (!normalizedHeaders.includes(normalizeHeader(columnName))) {
+            nextHeaders.push(columnName);
+            normalizedHeaders.push(normalizeHeader(columnName));
+            changed = true;
+        }
+    });
+
+    if (!changed) return { headers: nextHeaders, changed: false };
+
+    await sheetsApi.spreadsheets.values.update({
+        spreadsheetId,
+        range: `${quoteSheetName(sheetName)}!A1:${getColLetter(nextHeaders.length - 1)}1`,
+        valueInputOption: 'USER_ENTERED',
+        requestBody: {
+            values: [nextHeaders]
+        }
+    });
+
+    console.log(`[sheets] Added missing workflow columns to "${sheetName}":`, nextHeaders);
+    return { headers: nextHeaders, changed: true };
+}
+
 // API Endpoint: get sheet data
 app.get('/api/get-sheet', async (req, res) => {
     const { url } = req.query;
@@ -575,21 +625,25 @@ app.get('/api/get-sheet', async (req, res) => {
                 const values = resp.data.values || [];
                 const headerRow = values[0] || [];
                 const dataRows = values.slice(1);
-                const maxColumns = Math.max(
+                const initialMaxColumns = Math.max(
                     headerRow.length,
                     ...dataRows.map(row => Array.isArray(row) ? row.length : 0)
                 );
 
-                const headers = Array.from({ length: maxColumns }, (_, colIndex) => {
+                const initialHeaders = Array.from({ length: initialMaxColumns }, (_, colIndex) => {
                     const value = headerRow[colIndex];
                     return value === undefined || value === null ? '' : String(value);
                 });
-                const rows = dataRows.map(row =>
-                    Array.from({ length: maxColumns }, (_, colIndex) => {
+                const ensured = await ensureWorkflowColumns(sheetsApi, spreadsheetId, title, initialHeaders);
+                const headers = ensured.headers;
+                const maxColumns = headers.length;
+                const rows = dataRows.map((row, rowIndex) => ({
+                    rowNumber: rowIndex + 2,
+                    values: Array.from({ length: maxColumns }, (_, colIndex) => {
                         const value = Array.isArray(row) ? row[colIndex] : undefined;
                         return value === undefined || value === null ? '' : String(value);
                     })
-                );
+                }));
 
                 console.log(`[sheets] Worksheet "${title}" columns:`, headers);
                 sheets.push({ name: title, headers, rows });
@@ -617,9 +671,10 @@ app.get('/api/get-sheet', async (req, res) => {
 
 // API Endpoint: update sheet row status and tracking fields
 app.post('/api/update-sheet-row', async (req, res) => {
-    const { url, sheetName, rowId, updates } = req.body;
-    if (!url || !sheetName || !rowId || !updates) {
-        return res.status(400).json({ error: 'Missing required parameters: url, sheetName, rowId, or updates.' });
+    const { url, sheetName, rowNumber, updates } = req.body;
+    const sheetRowNumber = Number(rowNumber);
+    if (!url || !sheetName || !Number.isInteger(sheetRowNumber) || sheetRowNumber < 2 || !updates || typeof updates !== 'object' || Array.isArray(updates) || Object.keys(updates).length === 0) {
+        return res.status(400).json({ error: 'Missing required parameters: url, sheetName, rowNumber, or updates. rowNumber must be a Google Sheet data row number (2 or greater).' });
     }
     const spreadsheetId = extractSpreadsheetId(url);
     if (!spreadsheetId) {
@@ -655,22 +710,9 @@ app.post('/api/update-sheet-row', async (req, res) => {
         }
 
         const headers = values[0].map(h => String(h || '').trim());
+        const rowIndex = sheetRowNumber - 2;
         const dataRows = values.slice(1);
-
-        // Find column index for ID (case-insensitive search)
-        const idColIndex = headers.findIndex(h => h.toLowerCase() === 'id');
-        if (idColIndex === -1) {
-            return res.status(400).json({ error: 'No "ID" column found in the sheet headers.' });
-        }
-
-        // Find row index matching rowId
-        const rowIndex = dataRows.findIndex(row => String(row[idColIndex] || '').trim() === String(rowId).trim());
-        if (rowIndex === -1) {
-            return res.status(404).json({ error: `Candidate with ID "${rowId}" not found in sheet.` });
-        }
-
-        // Sheet row index is 1-based (header is row 1, data rows start at row 2)
-        const sheetRowNumber = rowIndex + 2;
+        const existingRow = dataRows[rowIndex] || [];
 
         // Map updates to column headers. If header does not exist, we will append it.
         const headerUpdates = [];
@@ -691,7 +733,21 @@ app.post('/api/update-sheet-row', async (req, res) => {
             processedDate: 'Processed Date',
             assignmentLink: 'Assignment Link',
             assignmentSentDate: 'Assignment Sent Date',
-            sentBy: 'Sent By'
+            assignmentSent: 'Assignment Sent',
+            screeningRejectionSent: 'Screening Rejection Sent',
+            hiringEmailSent: 'Hiring Email Sent',
+            interviewRejectionSent: 'Interview Rejection Sent',
+            lastUpdated: 'Last Updated',
+            notes: 'Notes',
+            role: 'Role',
+            sentBy: 'Sent By',
+            emailSent: 'Email Sent',
+            assignmentEmailSent: 'Assignment Email Sent',
+            hiredEmailSent: 'Hiring Email Sent',
+            interviewRejectionEmailSent: 'Interview Rejection Email Sent',
+            processCompleted: 'Process Completed',
+            score: 'Score',
+            decisionReason: 'Decision Reason'
         };
 
         for (const [key, val] of Object.entries(updates)) {
@@ -722,7 +778,7 @@ app.post('/api/update-sheet-row', async (req, res) => {
         }
 
         // Update the cell values on the specific candidate row
-        const rowData = [...(dataRows[rowIndex] || [])];
+        const rowData = [...existingRow];
         cellUpdates.forEach(({ colIndex, val }) => {
             while (rowData.length <= colIndex) {
                 rowData.push('');
@@ -744,7 +800,7 @@ app.post('/api/update-sheet-row', async (req, res) => {
             }
         });
 
-        res.json({ success: true, message: `Successfully updated row ${sheetRowNumber} for ID ${rowId}.` });
+        res.json({ success: true, rowNumber: sheetRowNumber, message: `Successfully updated row ${sheetRowNumber}.` });
     } catch (error) {
         console.error('Failed to update Google Sheet row:', error.message);
         res.status(502).json({
